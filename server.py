@@ -105,6 +105,17 @@ def config(db):
     return dict(path=db,owner_id=owner,bot_name=name,mode=mode,tasks=tasks)
 
 
+def configured_ai():
+    # An unrelated OPENAI_API_KEY in the service environment must never opt users in.
+    mode = os.getenv("DAB_AI", "off").strip().lower()
+    if mode == "off":
+        return None
+    if mode != "openai":
+        raise StorageError("Допустимые значения DAB_AI — off и openai.")
+    from server_ai import OpenAIReview
+    return OpenAIReview.from_env()
+
+
 def run(path):
     cfg=config(path)
     token_path=os.getenv("DAB_TOKEN_FILE")
@@ -115,7 +126,13 @@ def run(path):
         crm=crm_tasks.from_env(report)
     except (OSError, ValueError, KeyError) as exc:
         raise StorageError("Проверьте файл DAB_CRM_FILE.") from None
-    worker=Session(token,**cfg)
+    try:
+        assistant = configured_ai()
+    except (StorageError, ImportError) as exc:
+        report("ИИ отключён. " + (str(exc) if isinstance(exc, StorageError) else "Проверьте установку серверных модулей."))
+        assistant = None
+    worker=Session(token,assistant=assistant,**cfg)
+    report("ИИ · " + ("OpenAI API · " + assistant.model if assistant else "выключен"))
     exiting=False
     def stop(*_):
         nonlocal exiting
@@ -147,6 +164,7 @@ def main():
     commands=parser.add_subparsers(dest="action",required=True)
     commands.add_parser("run")
     commands.add_parser("check")
+    commands.add_parser("check-ai", help="Один запрос к OpenAI на вымышленном примере без Telegram и базы")
     commands.add_parser("backup").add_argument("output",type=Path)
     commands.add_parser("restore").add_argument("snapshot",type=Path)
     commands.add_parser("validate-tasks").add_argument("catalogue",type=Path)
@@ -154,7 +172,13 @@ def main():
     try:
         if args.action=="run":
             return run(args.db)
-        if args.action=="check":
+        if args.action=="check-ai":
+            assistant = configured_ai()
+            if not assistant:
+                raise StorageError("ИИ выключен. Для проверки задайте DAB_AI=openai.")
+            assistant.check()
+            report("OpenAI API · проверка пройдена · " + assistant.model)
+        elif args.action=="check":
             inspect_db(args.db)
         elif args.action=="backup":
             backup(args.db,args.output)

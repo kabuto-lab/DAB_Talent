@@ -341,6 +341,56 @@ class Demo(unittest.TestCase):
     self.assertIn('Отлично, с задачами определились!',self.views[u]['text'])
     self.choose(u,'edit');self.choose(u,'preview');self.choose(u,'begin')
     return list(self.p.person()['picked'])
+ def test_live_progress_in_card(self):
+    keys=self.begin_test()
+    original=self.views[1]['message_id']
+    self.logs.clear()
+    for i,k in enumerate(keys):
+        self.choose(2,'ans:'+k)
+        self.send(2,'ответ' if i!=1 else '',doc=None if i!=1 else {'file_id':'pdf','file_name':'answer.pdf'})
+        self.assertIn(f'выполнено {i+1} из 3',self.views[1]['text'])
+        self.assertEqual(original,self.views[1]['message_id'])
+        if i==0:self.reboot()
+    self.choose(2,'ans:extra');self.send(2,'идея')
+    self.assertIn('дополнительная задача',self.views[1]['text'])
+    self.assertIn('выполнено 3 из 3',self.views[1]['text'])
+    self.assertEqual(self.p.person()['stage'],'work')
+    self.assertFalse(any(m=='sendMessage' and v['chat_id']==1 for m,v in self.logs))
+    self.choose(2,'submit');self.choose(2,'done')
+    self.assertIn('Работа сдана',self.views[1]['text'])
+ def test_progress_does_not_steal_screen(self):
+    k=self.begin_test()[0]
+    self.screen('p2|work')
+    self.choose(2,'ans:'+k);self.send(2,'первый вариант')
+    self.assertIn('первый вариант',self.views[1]['text'])
+    self.choose(2,'ans:'+k);self.send(2,'исправленный ответ')
+    self.assertIn('исправленный ответ',self.views[1]['text'])
+    self.screen('p2|home')
+    self.assertIn('выполнено 1 из 3',self.views[1]['text'])
+    self.screen('main');before=self.views[1]
+    self.choose(2,'ans:extra');self.send(2,'идея')
+    self.assertIs(self.views[1],before)
+    self.register(3);before=self.views[1]
+    self.choose(2,'ans:'+k);self.send(2,'другой вариант')
+    self.assertIs(self.views[1],before)
+ def test_progress_retry_after_disconnect(self):
+    k=self.begin_test()[0]
+    self.choose(2,'ans:'+k)
+    def offline(method,**params):
+        if method=='editMessageText' and params['chat_id']==1:raise OSError('offline')
+        return self.request(method,**params)
+    self.s.call=offline
+    with self.assertRaises(OSError):self.send(2,'сохрани ответ')
+    self.reboot()
+    self.assertIn('выполнено 1 из 3',self.views[1]['text'])
+    self.assertEqual(self.p.person()['results'][k]['text'],'сохрани ответ')
+ def test_live_selection_in_card(self):
+    self.book()
+    for action in ('confirm','tracker','test'):self.choose(1,'p2|'+action+':')
+    self.choose(2,'menu')
+    for i in range(3):
+        for action in ('group:'+str(i),'card:','pick:'):self.choose(2,action)
+        self.assertIn(f'выбрано {i+1} из 3',self.views[1]['text'])
  def test_deadline_and_release(self):
     keys=self.begin_test()
     for k in [keys[0],'extra']:
@@ -464,6 +514,52 @@ class Demo(unittest.TestCase):
     for k in keys:
         self.choose(2,'ans:'+k);self.send(2,answer)
     self.choose(2,'submit');self.choose(2,'done')
+ def offer_job(self):
+    self.submit_review()
+    for action in ('work','work@1','work@2','decide','hire','accept'):
+        self.screen('p2|'+action)
+ def test_start_date_owner_only(self):
+    self.offer_job()
+    self.assertIn('Выход на работу · 1',self.views[1]['text'])
+    self.assertIn('Указать дату',self.buttons(1)[0]['text'])
+    self.logs.clear()
+    self.screen('p2|startdate')
+    self.assertIn('Сегодня · 28.12',str(self.buttons(1)))
+    target=next(b['callback_data'] for b in self.buttons(1) if 'setdate2027-01-02' in b['callback_data'])
+    self.send(2,a=target)
+    self.assertNotIn('start_date',self.p.person())
+    self.assertIn('Выход на работу',self.screen('p2|setdate2027-01-02'))
+    self.assertIn('02.01.2027',self.buttons(1)[0]['text'])
+    self.reboot()
+    self.assertEqual(self.p.person()['start_date'],'2027-01-02')
+    self.screen('main');self.screen('starts');self.screen('p2|startdate')
+    self.screen('p2|week2027-01-09')
+    self.screen('p2|setdate2027-01-11')
+    self.assertEqual(self.p.person()['start_date'],'2027-01-11')
+    self.send(1,a=target)
+    self.assertEqual(self.p.person()['start_date'],'2027-01-11')
+    self.assertFalse(any(v.get('chat_id')==2 for m,v in self.logs))
+    self.screen('main');self.screen('all')
+    self.assertIn('11.01.2027',self.screen('p2|home'))
+ def test_start_date_only_after_accept(self):
+    self.register(2)
+    with self.assertRaises(ValueError):
+        self.p.e.run('admin',dict(op='start_date',uid='2',rev=self.p.person()['rev'],value='2026-12-30'))
+    self.assertNotIn('start_date',self.p.person())
+    self.screen('main');self.assertNotIn('Выход на работу',str(self.buttons(1)))
+ def test_start_list_existing_and_pages(self):
+    self.offer_job()
+    state=self.p.e.read()
+    for uid in range(3,10):
+        state['people'][str(uid)]=dict(state['people']['2'],uid=str(uid),name='Кандидат '+str(uid))
+    with self.p.e.db:self.p.e.db.execute('UPDATE state SET content=? WHERE id=1',(json.dumps(state),))
+    self.send(1,'/menu');self.screen('starts')
+    self.screen('p2|startdate');self.screen('p2|setdate2026-12-30')
+    self.assertIn('Кандидат 2  ·  30.12.2026',str(self.buttons(1)))
+    self.screen('p2|startdate');self.screen('startsfor2')
+    self.assertIn('Кандидат 2  ·  30.12.2026',str(self.buttons(1)))
+    self.screen('starts:0')
+    self.assertNotIn('Кандидат 2  ·',str(self.buttons(1)))
  def test_clean_submission(self):
     self.submit_review()
     rows=self.views[1]['reply_markup']['inline_keyboard']
@@ -706,4 +802,241 @@ os._exit(17)"""
     self.assertIn('Продолжаем работать вместе',self.views[2]['text'])
     self.assertIn('оплаты отработанного времени',d['REJECT'][2])
     self.assertNotIn('тест',d['REJECT'][2].lower())
+ def fake_ai(self,replies):
+    import review
+    from types import SimpleNamespace
+    self.ai_calls=[]
+    def run(inputs,load):
+        self.ai_calls.append(inputs)
+        answer=replies.pop(0)
+        if isinstance(answer,Exception):raise answer
+        return answer
+    self.s.assistant=SimpleNamespace(enabled=lambda:True,run=run,snapshot=review.snapshot)
+ def fill_ai_form(self):
+    self.send(2,self.link)
+    self.assertEqual(self.views[2]['text'],self.p.e.read()['settings']['intro'])
+    self.assertNotRegex(self.views[2]['text'],r'ИИ|OpenAI|ChatGPT')
+    self.assertEqual([b['text'] for b in self.buttons(2)],['Заполнить анкету'])
+    self.assertNotIn('По желанию',self.views[2]['text'])
+    self.choose(2,'agree_form')
+    self.assertTrue(self.p.person()['ai_review'])
+    self.send(2,'Не передавать имя')
+    self.send(2,doc=dict(file_name='private.pdf',file_id='fake-id'))
+    for i in range(4):self.send(2,'Ответ '+str(i))
+ def pump(self):
+    for _,future in list(self.s.pending.values()):
+        try:future.result(timeout=2)
+        except RuntimeError:pass
+    self.s.poll()
+ def test_ai_legacy_no_ai_stays_off(self):
+    self.fake_ai([])
+    self.send(2,self.link)
+    self.send(2,a=self.p.prefix+'agree')
+    self.send(2,'Пример')
+    self.send(2,doc={'file_name':'profile.pdf','file_id':'demo'})
+    for i in range(4):self.send(2,'Ответ')
+    self.assertFalse(self.p.person()['ai_review'])
+    self.assertFalse(self.ai_calls)
+    self.assertNotIn('Разбор ИИ',str(self.buttons(1)))
+ def test_ai_follow_and_report(self):
+    self.fake_ai([['Первое уточнение?','Второе уточнение?','Лишний вопрос?'],'Только руководителю','Разбор работы'])
+    self.fill_ai_form();self.pump()
+    self.assertIn('Первое уточнение',self.views[2]['text'])
+    self.send(2,'Один');self.send(2,'Два')
+    self.assertEqual(self.p.person()['stage'],'review')
+    self.screen('p2|analysis');self.pump()
+    self.assertIn('Только руководителю',self.views[1]['text'])
+    self.assertNotIn('Только руководителю',str(self.p.e.snapshot('hr')))
+    self.assertNotIn('Не передавать имя',str(self.ai_calls))
+    self.assertNotIn('fake-id',str(self.ai_calls[0]))
+    self.assertEqual(self.ai_calls[1][2],[('resume','fake-id')])
+    self.send(2,a=self.p.prefix+'p2|analysis')
+    self.assertNotIn('Только руководителю',self.views[2]['text'])
+    self.screen('p2|home')
+    self.register=lambda u:None
+    self.submit_review();self.pump()
+    self.assertEqual(len(self.ai_calls[2][1]['work']),3)
+    self.assertNotIn('fake-id',str(self.ai_calls[2]))
+    self.screen('p2|analysis')
+    self.assertIn('Разбор работы',self.views[1]['text'])
+    self.assertEqual(self.p.person()['stage'],'submitted')
+    self.reboot()
+    self.assertEqual(self.p.person()['analysis']['work'],'Разбор работы')
+ def test_ai_failure_does_not_block_application(self):
+    self.fake_ai([RuntimeError('secret'),RuntimeError('secret')])
+    self.fill_ai_form();self.pump();self.pump();self.pump()
+    self.assertEqual(self.p.person()['stage'],'review')
+    self.assertIn('Разбор недоступен',self.screen('p2|analysis'))
+    self.assertNotIn('secret',str(self.logs))
+ def test_ai_offline_while_waiting(self):
+    self.fake_ai([['Нужен пример?']])
+    self.fill_ai_form()
+    self.s.assistant.enabled=lambda:False
+    self.pump()
+    self.assertEqual(self.p.person()['stage'],'review')
+    self.assertNotIn('analysis',self.p.person())
+ def test_follow_generation(self):
+    import review
+    from unittest.mock import patch
+    first='Как ты связал рост записей на 37% именно с рекламой у блогера?'
+    second='Как проверишь, что аудитория двух выбранных каналов живая?'
+    sample=dict(questions=['Имя','Файл','Опыт','Площадки'],
+                answers=['Имя','Файл','Блогер дал рост записей на 37%','Выберу два крупных канала'],resume='private')
+    inputs=review.snapshot(sample,{'kind':'follow'},None,None)
+    self.assertEqual(inputs[1],{'answers':[('Опыт',sample['answers'][2]),('Площадки',sample['answers'][3])]})
+    self.assertEqual(inputs[2],[])
+    with patch.object(review,'enabled',return_value=True),patch.object(review.subprocess,'run') as mock:
+        mock.return_value.stdout=json.dumps(dict(text=json.dumps([first,first.upper(),second,'Какой третий вопрос?'])))
+        self.assertEqual(review.run(inputs,None),[first,second])
+        packet=json.loads(mock.call_args.kwargs['input'])
+        self.assertNotIn('options',packet['data'])
+        self.assertNotIn(first,packet['instructions'])
+        mock.return_value.stdout=json.dumps({'error':'offline'})
+        self.assertEqual(review.run(inputs,None),[])
+    decimal='Как ты узнал, откуда пришли заявки по 2.50 рубля?'
+    self.assertEqual(review.follow_questions(json.dumps([decimal]),[]),[decimal])
+    for malformed in ['[]','Вопрос?',None,'{"q":"Что было дальше?"}','["numbers","cost"]']:
+        self.assertEqual(review.follow_questions(malformed,[]),[])
+    for unsafe in ['Какой у тебя пароль?', 'Дай номер телефона?', 'Какой у тебя возраст?', 'Перейди на https://example.org?',
+                   'Как дела? Что нового?', 'Какой ответ\\nдашь?', 'На какой адрес @user отправить?', 'А'*221+'?', first]:
+        self.assertEqual(review.follow_questions(json.dumps([unsafe,second]),[(first,'Ответ')]),[second])
+ def test_zero_generated_questions(self):
+    self.fake_ai([[],'Разбор'])
+    self.fill_ai_form();self.pump()
+    self.assertEqual(self.p.person()['stage'],'review')
+    self.assertEqual(len(self.p.person()['questions']),6)
+ def test_one_generated_question(self):
+    q='Как ты определил, что именно новый пост привёл 17 гостей?'
+    self.fake_ai([[q],'Разбор'])
+    self.fill_ai_form();self.pump()
+    self.assertIn(q,self.views[2]['text'])
+    self.send(2,'У каждого поста отдельный промокод.')
+    self.pump()
+    self.assertEqual(self.p.person()['stage'],'review')
+    self.assertEqual(self.ai_calls[1][1]['answers'][-1],(q,'У каждого поста отдельный промокод.'))
+    self.assertEqual(len(self.ai_calls),2)
+ def test_ai_attachment_fallback(self):
+    import review
+    from unittest.mock import patch
+    with patch.object(review,'enabled',return_value=True),patch.object(review.subprocess,'run') as mock:
+        mock.return_value.stdout=json.dumps(dict(text='Проверь цифры'))
+        output=review.run((review.FORM,{},[('resume','fake-id')]),None)
+        self.assertIn('Файлы не проверены',output)
+        self.assertNotIn('fake-id',str(mock.call_args))
+ def test_ai_file_scope(self):
+    import review,io
+    from unittest.mock import Mock
+    opener=Mock();opener.open.return_value=io.BytesIO(b'%PDF-Fake')
+    for bad in ('../file.pdf','documents/../file.pdf','https://bad/path.pdf','documents/file.zip'):
+        with self.assertRaises(ValueError):
+            review.attachment(opener,KEY,lambda *a,**k:dict(file_path=bad),'id','resume',90)
+    opener.open.assert_not_called()
+    item,n=review.attachment(opener,KEY,lambda *a,**k:dict(file_path='documents/test.pdf'),'id','resume',90)
+    self.assertEqual(n,9)
+    self.assertNotIn(KEY,str(item))
+    self.assertEqual(item['filename'],'resume.pdf')
+
+ def test_server_ai_live(self):
+    import io, server, urllib.request
+    from unittest.mock import patch
+    self.s.close()
+    env=dict(DAB_AI='openai',OPENAI_API_KEY='synthetic-test-key',DAB_OWNER_ID='1',
+             DAB_MODE='live',DAB_TASKS_FILE=str(ROOT/'tasks.example.json'))
+    path=self.path.with_name('live.sqlite3')
+    with patch.dict(os.environ,env,clear=True):
+        self.s=server.Session(KEY,assistant=server.configured_ai(),**server.config(path))
+    self.p=self.s.p
+    self.link='/start '+self.p.e.read()['invite']
+    self.s.call=lambda method,**kw: (dict(file_path='documents/file.pdf') if method=='getFile'
+                                     else self.request(method,**kw))
+    self.send(1,'/menu')
+    q='Какие данные показали, что реклама привела клиентов?'
+    answers=iter([json.dumps([q,q,'Как ты считал стоимость заявки?','Что ещё сделал?']),
+                  'Сводка для руководителя','Проверка заданий'])
+    requests=[]
+    def respond(req, timeout):
+        if isinstance(req,str):
+            self.assertTrue(req.startswith('https://api.telegram.org/file/'))
+            return io.BytesIO(b'%PDF-Example')
+        self.assertEqual(req.full_url,'https://api.openai.com/v1/responses')
+        self.assertEqual(req.get_header('Authorization'),'Bearer synthetic-test-key')
+        body=json.loads(req.data)
+        self.assertFalse(body['store'])
+        self.assertEqual(body['model'],'gpt-5.4-mini')
+        requests.append(body)
+        reply=dict(status='completed',output=[dict(type='reasoning'),dict(type='message',
+                   role='assistant',content=[dict(type='output_text',text=next(answers))])])
+        return io.BytesIO(json.dumps(reply).encode())
+    with patch.object(urllib.request,'build_opener') as build:
+        build.return_value.open.side_effect=respond
+        self.fill_ai_form()
+        self.pump()
+        self.assertIn(q,self.views[2]['text'])
+        self.send(2,'UTM');self.send(2,'Расходы разделил на число заявок')
+        self.pump()
+        self.assertIn('Сводка для руководителя',self.screen('p2|analysis'))
+        self.assertNotIn('Сводка для руководителя',str(self.views[2]))
+        self.screen('p2|home')
+        self.register=lambda u:None
+        self.submit_review();self.pump()
+        self.assertIn('Проверка заданий',self.screen('p2|analysis'))
+    self.assertEqual(len(requests),3)
+    for secret in [KEY,'fake-id','private.pdf','Не передавать имя','synthetic-test-key']:
+        self.assertNotIn(secret,str(requests))
+    self.assertEqual(len(requests[0]['input'][0]['content']),1)
+    self.assertIn('Ответ 3',requests[0]['input'][0]['content'][0]['text'])
+    self.assertIn('UTM',requests[1]['input'][0]['content'][0]['text'])
+    self.assertEqual(requests[1]['input'][0]['content'][1]['filename'],'resume.pdf')
+    self.assertEqual(len(json.loads(requests[2]['input'][0]['content'][0]['text'])['work']),3)
+    self.assertNotIn('synthetic-test-key',self.path.read_bytes().decode('latin1'))
+ def test_server_ai_late_question(self):
+    self.fake_ai([['Какие данные использовал?'],'Отчёт'])
+    self.fill_ai_form()
+    self.clock.return_value+=26
+    self.pump()
+    self.assertEqual(self.p.person()['stage'],'review')
+    self.assertNotIn('Какие данные использовал?',self.views[2]['text'])
+ def test_server_ai_configuration(self):
+    import server
+    from unittest.mock import patch
+    with patch.dict(os.environ,{'OPENAI_API_KEY':'unrelated-test-key'},clear=True):
+        self.assertIsNone(server.configured_ai())
+        os.environ['DAB_AI']='openai'
+        path=self.path.with_name('provider.key')
+        os.environ['DAB_OPENAI_KEY_FILE']=str(path)
+        with self.assertRaises(server.StorageError):server.configured_ai()
+        path.write_text('another-test-key\n')
+        self.assertEqual(server.configured_ai()._key,'another-test-key')
+        os.environ['DAB_OPENAI_MODEL']='bad\nmodel'
+        with self.assertRaises(server.StorageError):server.configured_ai()
+ def test_server_ai_errors_redacted(self):
+    import server_ai,review,io,contextlib,urllib.error
+    from unittest.mock import patch
+    ai=server_ai.OpenAIReview('private-key','model')
+    logs=io.StringIO()
+    with patch('urllib.request.build_opener') as build,contextlib.redirect_stderr(logs):
+        for code in [400,401,429,500]:
+            build.return_value.open.side_effect=urllib.error.HTTPError('url',code,'private-message',{},io.BytesIO(b'private-data'))
+            self.assertIsNone(ai.run((review.FORM,{},[]),None))
+        build.return_value.open.side_effect=TimeoutError('private-message')
+        self.assertIsNone(ai.run((review.FOLLOW,{'answers':[]},[]),None))
+    self.assertIn('429',logs.getvalue())
+    self.assertNotIn('private',logs.getvalue())
+    for invalid in [{},{'status':'incomplete'},{'status':'completed','output':[{'type':'message',
+                    'role':'assistant','content':[{'type':'refusal'}]}]}]:
+        with self.assertRaises(ValueError):server_ai.response_text(invalid)
+ def test_server_ai_check(self):
+    import server,io,contextlib
+    from unittest.mock import patch
+    env={'DAB_AI':'openai','OPENAI_API_KEY':'synthetic-test-key'}
+    with patch.dict(os.environ,env,clear=True),patch.object(sys,'argv',['server.py','check-ai']), \
+         patch('urllib.request.build_opener') as build,patch.object(server,'Session') as session, \
+         contextlib.redirect_stderr(io.StringIO()):
+        reply=dict(status='completed',output=[dict(type='message',role='assistant',
+                   content=[dict(type='output_text',text='OK')])])
+        build.return_value.open.return_value=io.BytesIO(json.dumps(reply).encode())
+        self.assertEqual(server.main(),0)
+        build.return_value.open.assert_called_once()
+        session.assert_not_called()
+
 if __name__=='__main__'  :unittest.main()

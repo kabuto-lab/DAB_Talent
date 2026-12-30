@@ -14,7 +14,7 @@ static BOOL loadFlow(void) {
     NSString *p=[NSBundle.mainBundle pathForResource:@"workflow" ofType:@"py"];
     if (!p) return NO;
     FILE *f=fopen(p.fileSystemRepresentation,"rb");
-    return f && PyRun_SimpleFileEx(f,"workflow.py",1)==0;
+    return f && PyRun_SimpleFileEx(f,p.fileSystemRepresentation,1)==0;
 }
 static NSString *call(const char *name,NSString *param){
     PyObject *fn=PyObject_GetAttrString(PyImport_AddModule("__main__"),name);
@@ -66,12 +66,38 @@ static NSString *call(const char *name,NSString *param){
     self.act.controlSize=NSControlSizeLarge;self.act.bezelStyle=NSBezelStyleRounded;
     self.act.frame=NSMakeRect(24,73,442,42);self.act.keyEquivalent=@"\r";
     [self.win.contentView addSubview:self.act];
-    [self line:@"При выходе бот остановится. Анкеты и статистика сохранятся на этом Mac." y:16 size:12 height:42 bold:NO];
+    NSButton *ai=[NSButton buttonWithTitle:@"Настроить ChatGPT" target:self action:@selector(settings:)];
+    ai.frame=NSMakeRect(24,39,442,32);
+    [self.win.contentView addSubview:ai];
+    [self line:@"При выходе бот остановится. Анкеты сохранятся на Mac." y:10 size:12 height:22 bold:NO];
     [self.win center];[self.win makeKeyAndOrderFront:nil];[self.win makeFirstResponder:self.secret];
     [NSApp activateIgnoringOtherApps:YES];
     [NSThread detachNewThreadSelector:@selector(worker) toTarget:self withObject:nil];
 }
 -(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a{return YES;}
+-(void)settings:(NSButton*)sender{
+    sender.enabled=NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSTask *task=[NSTask new];
+        NSString *node=[[NSFileManager defaultManager] isExecutableFileAtPath:@"/usr/local/bin/node"]?@"/usr/local/bin/node":@"/opt/homebrew/bin/node";
+        task.executableURL=[NSURL fileURLWithPath:node];
+        task.arguments=@[[NSBundle.mainBundle pathForResource:@"chatgpt" ofType:@"mjs"],@"setup"];
+        task.environment=@{@"HOME":NSHomeDirectory(),@"PATH":@"/usr/bin:/bin"};
+        NSPipe *pipe=[NSPipe pipe];task.standardOutput=pipe;
+        NSString *url=nil;
+        if([task launchAndReturnError:NULL]){
+            NSString *line=[[NSString alloc]initWithData:pipe.fileHandleForReading.availableData encoding:NSUTF8StringEncoding];
+            url=[line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        }
+        dispatch_async(dispatch_get_main_queue(),^{
+            sender.enabled=YES;
+            if([url hasPrefix:@"http://127.0.0.1:"] && [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:url]])return;
+            NSAlert *alert=[NSAlert new];alert.messageText=@"Настройки ChatGPT недоступны";
+            alert.informativeText=@"Проверь установку Node.js 22 и права на папку DAB Talent.";
+            [alert beginSheetModalForWindow:self.win completionHandler:nil];
+        });
+    });
+}
 -(void)copyLogin:(id)sender{
     if(!self.code.length)return;
     NSPasteboard *board=NSPasteboard.generalPasteboard;

@@ -973,7 +973,7 @@ class Pair:
         if view=='catalog':
             groups=state['settings']['groups']
             return self.tile('Каталог задач\n\nВыбери направление, чтобы посмотреть задачи или изменить их доступность.',[[(ICONS[i]+' '+g,'!pool'+str(i))] for i,g in enumerate(groups)]+[[('← К стартовым задачам','!tasks')]])
-        subsets={'all':('Все кандидаты',people),'calls':('Звонки · МСК',calls),'wait':('Согласование звонка',requests),'new':('Новые анкеты',review),'tests':('Начало работы',tests),'ready':('На проверке',ready)}
+        subsets={'all':('Все кандидаты',people),'calls':('Звонки · МСК',calls),'wait':('Согласование звонка',requests),'new':('Анкеты на проверку',review),'tests':('Начало работы',tests),'ready':('На проверке',ready)}
         subsets['inbox']=('Требуют внимания',requests+review+ready)
         if view in subsets:
             title,subset=subsets[view]
@@ -996,19 +996,19 @@ class Pair:
             if nav:rows.append(nav)
             if view=='calls' and requests:rows.insert(0,[('Согласовать · '+str(len(requests)),'!wait')])
             if not subset and view in ('new','all'):rows.append([('Ссылка для кандидатов','!link')])
-            if view=='all' and review:rows.insert(0,[('Только новые · '+str(len(review)),'!new')])
+            if view=='all' and page==0 and 0<len(review)<len(people):rows.insert(0,[('Ждут проверки · '+str(len(review)),'!new')])
             rows.append([('← К задачам','!tasks'),('Главное меню','!main')] if view in ('tests','ready') else back)
             desc=('Звонки указаны по Москве.' if view=='inbox' else 'Выбери кандидата.') if subset else {'new':'Новых анкет пока нет.','calls':'Звонков пока нет.','ready':'Все работы проверены.'}.get(view,'Список пока пуст.')
             return self.tile(title+' · '+str(len(subset))+'\n\n'+desc,rows)
         today=[p for p in calls if confirmed_slot(p) and datekey(confirmed_slot(p))==datekey(now)]
         upcoming=sorted((confirmed_slot(p),p['name']) for p in today if confirmed_slot(p)>=now)
         lines=['Панель управления · '+full_date(now),'']
-        groups=[('wait','Согласовать время',requests),('new','Новые анкеты',review),('ready','Проверить работы',ready)]
+        groups=[('wait','Согласовать время',requests),('new','Проверить анкету' if len(review)==1 else 'Проверить анкеты',review),('ready','Проверить работы',ready)]
         active=[(key,label,len(items)) for key,label,items in groups if items]
         count=sum(n for _,_,n in active)
         buttons=[]
         if active:
-            if review or ready:
+            if len(active)>1 and (review or ready):
                 lines.append('   ·   '.join(title+' — '+str(len(items)) for title,items in [('Анкеты',review),('Работы',ready)] if items))
             if requests:
                 if review or ready:lines.append('')
@@ -1025,8 +1025,8 @@ class Pair:
                 t,name=upcoming[0]
                 lines.append('Ближайшее в '+clock(t)+' МСК · '+name[:32])
         elif not count and people:lines.append('На сегодня звонков нет.')
-        buttons.extend([[('Кандидаты','!all'),('Звонки','!calls')],[('Стартовые задачи','!tasks'),('Статистика','!stats')],[('Ссылка для кандидатов','!link')]])
-        text='\n'.join(lines)
+        buttons.extend([[('Все кандидаты','!all'),('Звонки','!calls')],[('Стартовые задачи','!tasks'),('Статистика','!stats')],[('Ссылка для кандидатов','!link')]])
+        text='\n'.join(lines).rstrip()
         entities=[]
         for i,line in enumerate(lines):
             if i==0 or line.startswith(('Согласовать время —','Собеседования сегодня —')):
@@ -1068,6 +1068,9 @@ class Pair:
             return self.tile('Данные сохранены\n\nСброс базы из чата отключён. Чтобы пройти анкету заново, используй другой аккаунт кандидата.',[[('← Главное меню','!main')]])
         if not a or a=='main':return self.menu()
         if a in ('link','tasks','stats','catalog'):return self.menu(a)
+        if a=='new':
+            waiting=[p for p in self.e.read()['people'].values() if p['stage']=='review']
+            if len(waiting)==1:return self.show(waiting[0])
         if re.fullmatch(r'pool[012]|(?:item|hide|restore):[\w-]+',a):return self.catalog(a)
         match=re.fullmatch(r'(inbox|all|calls|wait|new|ready|tests)(?::(\d+))?',a)
         if match:return self.menu(match[1],int(match[2] or 0))

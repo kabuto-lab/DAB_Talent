@@ -1,6 +1,6 @@
 # DAB Talent 1.7.2
 
-Telegram-бот для отбора маркетологов. В этой версии анкеты, этапы, результаты, статистика и записи на звонки переживают перезапуск. Общий код Mac и Linux находится в workflow.py. Для сервера нужен один процесс Python на Linux, локальный постоянный диск и исходящий доступ к api.telegram.org по HTTPS. Входящих портов нет. Используется long polling. Прямого подключения к ДАБ, ИИ и тайм-трекеру пока нет.
+Telegram-бот для отбора маркетологов. В этой версии анкеты, этапы, результаты, статистика и записи на звонки переживают перезапуск. Общий код Mac и Linux находится в workflow.py. Для сервера нужен один процесс Python на Linux, локальный постоянный диск и исходящий доступ к api.telegram.org по HTTPS. Входящих портов нет. Используется long polling. Задачи можно забирать из ДАБ (crm_tasks.py, настройки в deploy/bot.env.example). Подключения к ИИ и тайм-трекеру пока нет.
 
 ## Навигация в Telegram
 
@@ -36,7 +36,7 @@ Telegram-бот для отбора маркетологов. В этой вер
 
     useradd --system --user-group --home-dir /var/lib/dab-talent --shell /usr/sbin/nologin dabtalent
     install -d -m 755 /opt/dab-talent
-    install -m 644 server.py workflow.py /opt/dab-talent/
+    install -m 644 server.py workflow.py crm_tasks.py /opt/dab-talent/
     install -d -m 750 -o root -g dabtalent /etc/dab-talent
     install -d -m 700 -o dabtalent -g dabtalent /var/lib/dab-talent
     install -m 644 deploy/dab-talent.service /etc/systemd/system/

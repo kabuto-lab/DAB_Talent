@@ -1,0 +1,25 @@
+[Unit]
+Description=DAB Talent Telegram bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=dabtalent
+Group=dabtalent
+WorkingDirectory=/opt/dab-talent
+EnvironmentFile=/etc/dab-talent/bot.env
+ExecStart=/usr/bin/python3 -B /opt/dab-talent/server.py run
+StateDirectory=dab-talent
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=35
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

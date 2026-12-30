@@ -1,0 +1,13 @@
+.env
+*.env
+token
+*.sqlite*
+*.db*
+*.lock
+data/
+backups/
+outputs/
+__pycache__/
+*.pyc
+*.zip
+.DS_Store

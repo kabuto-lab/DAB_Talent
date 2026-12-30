@@ -6,4 +6,4 @@ for folder in ('MacOS','Resources'):(app/folder).mkdir(parents=True,exist_ok=Tru
 code=(root/'workflow.py').read_bytes()
 version=runpy.run_path(str(root/'workflow.py'))['VERSION']
 (app/'Resources/workflow.py').write_bytes(code)
-(app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleName='DAB Talent',CFBundleExecutable='DABTalent',CFBundleIdentifier='local.dabtalent.mac.pair',CFBundleVersion='13',CFBundleShortVersionString=version,CFBundlePackageType='APPL',CFBundleDevelopmentRegion='ru',NSHighResolutionCapable=True,LSMultipleInstancesProhibited=True,NSPrincipalClass='NSApplication')))
+(app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleName='DAB Talent',CFBundleExecutable='DABTalent',CFBundleIdentifier='local.dabtalent.mac.pair',CFBundleVersion='14',CFBundleShortVersionString=version,CFBundlePackageType='APPL',CFBundleDevelopmentRegion='ru',NSHighResolutionCapable=True,LSMultipleInstancesProhibited=True,NSPrincipalClass='NSApplication')))

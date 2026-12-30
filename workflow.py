@@ -1,4 +1,4 @@
-"""DAB Talent 1.7.2. One polling worker, SQLite and Telegram inline menus."""
+"""DAB Talent 1.7.3. One polling worker, SQLite and Telegram inline menus."""
 import os, fcntl
 import datetime as dt
 import json, time, secrets, re, sqlite3
@@ -6,7 +6,7 @@ import urllib.error, urllib.request as net
 from contextlib import contextmanager
 from pathlib import Path
 
-VERSION="1.7.2"
+VERSION="1.7.3"
 SCHEMA=1
 class StorageError(Exception): pass
 
@@ -1182,6 +1182,9 @@ class Pair:
         self.candidate=u
         now=self.person()
         if not prev or (text=='/start' and not doc):return 'command'
+        # Clean up rejected uploads and non-file replies too, without advancing the form.
+        if not cb and prev['stage']=='form' and len(prev['answers'])==1 and not now.get('resume'):
+            return 'invalid_resume'
         if not cb and (len(now['answers'])>len(prev['answers']) or (prev['field'] and prev['stage']=='work' and not now['field'] and prev['field'] in now['results'])):return 'answer'
     def keyboard(self,rows,profile):
         keyboard=[]
@@ -1293,7 +1296,7 @@ class Session:
             p.e.set_meta("offset",ev["update_id"]+1)
             p.e.set_meta("last_update",int(time.time()))
         self.offset=ev["update_id"]+1
-        if handled in ("answer","command") and mid and not cb:
+        if handled in ("answer","command","invalid_resume") and mid and not cb:
             self.cleanup.setdefault(chat,set()).add(mid)
             if handled=="command":self.redraw.add(chat)
         return chat

@@ -239,6 +239,41 @@ class Demo(unittest.TestCase):
     self.send(2,doc={'file_name':'resume.doc','file_id':'file-2'})
     self.assertEqual(self.p.person()['resume'],'file-2')
     self.assertEqual(len(self.p.person()['answers']),2)
+ def test_invalid_resume_messages_are_removed(self):
+    self.send(2,self.link);self.choose(2,'agree');self.send(2,'Кандидат')
+    prompt=self.views[2]['message_id']
+    self.logs.clear()
+    for text,file in [('не файл',None),('ссылка',None),('',{'file_name':'photo.jpg','file_id':'bad'}),
+                      ('',{'file_name':'resume.pdf','file_id':'big','file_size':15*1024**2+1})]:
+        mid=self.send(2,text,doc=file)
+        self.assertIn(('deleteMessage',dict(chat_id=2,message_id=mid)),self.logs)
+        self.assertEqual(self.views[2]['message_id'],prompt)
+        self.assertIn('PDF, DOC или DOCX',self.views[2]['text'])
+        self.assertEqual(self.p.person()['answers'],['Кандидат'])
+        self.assertFalse(self.p.person().get('resume'))
+    self.assertNotIn(('deleteMessage',dict(chat_id=2,message_id=prompt)),self.logs)
+    self.assertFalse(any(m=='sendMessage' for m,_ in self.logs))
+    self.send(2,doc={'file_name':'resume.PDF','file_id':'valid'})
+    self.assertEqual(self.p.person()['resume'],'valid')
+    self.assertIn('текущей занятости',self.views[2]['text'])
+ def test_resume_media_and_repeated_hint(self):
+    import io,urllib.error
+    self.send(2,self.link);self.choose(2,'agree');self.send(2,'Кандидат')
+    self.send(2,'текст вместо файла')
+    def same_hint(method,**params):
+        if method=='editMessageText':
+            raise urllib.error.HTTPError('mock',400,'Bad Request',{},io.BytesIO(b'{"description":"Bad Request: message is not modified"}'))
+        return self.request(method,**params)
+    self.s.call=same_hint
+    for kind in ('photo','voice','sticker'):
+        self.idx+=1
+        msg={'message_id':self.idx,'from':{'id':2},'chat':{'id':2,'type':'private'},kind:{'file_id':'media'}}
+        self.batch.append(dict(message=msg,update_id=self.idx))
+    mids=range(self.idx-2,self.idx+1)
+    self.s.poll()
+    for mid in mids:self.assertIn(('deleteMessage',dict(chat_id=2,message_id=mid)),self.logs)
+    self.assertEqual(self.p.person()['answers'],['Кандидат'])
+    self.assertFalse(self.p.person().get('resume'))
  def test_task_labels(self):
     tasks=self.p.e.read()['tasks']
     self.assertEqual(len(tasks),9)
